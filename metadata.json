@@ -1,0 +1,6 @@
+{
+  "name": "CarCode AI - Smart OBD Diagnostic Assistant",
+  "description": "Smart OBD-II diagnostic assistant for car owners and local mechanics in India. Instant fault code analysis, INR repair cost estimates, and Hinglish, Hindi, or English troubleshooting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

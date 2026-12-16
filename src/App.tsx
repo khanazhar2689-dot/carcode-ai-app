@@ -1,0 +1,218 @@
+import { useEffect, useRef, useState } from 'react';
+import { Header } from './components/Header';
+import { DiagnosticForm } from './components/DiagnosticForm';
+import { ScannerLoader } from './components/ScannerLoader';
+import { DiagnosticReportCard } from './components/DiagnosticReportCard';
+import { RecentHistory } from './components/RecentHistory';
+import { CommonCodesCard } from './components/CommonCodesCard';
+import { EmptyDiagnosticState } from './components/EmptyDiagnosticState';
+import type { DiagnosticReport, DiagnosticRequest } from './types/diagnostic';
+
+const HISTORY_STORAGE_KEY = 'carcode_ai_history_v1';
+const MAX_HISTORY_ITEMS = 5;
+
+const INITIAL_FORM_DATA: DiagnosticRequest = {
+  carBrandModel: '',
+  fuelType: 'Petrol',
+  obdCode: '',
+  symptoms: '',
+  language: 'Hinglish (Hindi + English)',
+};
+
+const OBD_CODE_REGEX = /^[PCBU][0-9A-F]{4}$/i;
+
+function loadSavedHistory(): DiagnosticReport[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is DiagnosticReport =>
+          Boolean(item?.obdCode) &&
+          OBD_CODE_REGEX.test(item.obdCode) &&
+          item.isKnownCode !== false
+      )
+      .slice(0, MAX_HISTORY_ITEMS);
+  } catch {
+    return [];
+  }
+}
+
+export default function App() {
+  const [formData, setFormData] = useState<DiagnosticRequest>(INITIAL_FORM_DATA);
+  const [activeReport, setActiveReport] = useState<DiagnosticReport | null>(null);
+  const [history, setHistory] = useState<DiagnosticReport[]>(() => loadSavedHistory());
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const resultsAnchorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history));
+    } catch {
+      // Ignore storage quota errors cleanly
+    }
+  }, [history]);
+
+  const handleDiagnose = async (overrideRequest?: DiagnosticRequest) => {
+    const payload = overrideRequest ?? formData;
+    const normalizedCode = payload.obdCode.trim().toUpperCase();
+    const normalizedCar = payload.carBrandModel.trim();
+
+    // Always clear any previously displayed report on a new submit / validation error
+    setActiveReport(null);
+
+    if (!normalizedCar) {
+      setErrorMessage('Please enter your Car Brand & Model before diagnosing.');
+      return;
+    }
+    if (!OBD_CODE_REGEX.test(normalizedCode)) {
+      setErrorMessage(
+        'Invalid OBD-II Code! Please enter a valid 5-character code starting with P, C, B, or U (e.g., P0300, P0135).'
+      );
+      return;
+    }
+
+    setErrorMessage(null);
+    setIsLoading(true);
+
+    // Smoothly scroll results area into view on mobile/smaller viewports
+    setTimeout(() => {
+      resultsAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 80);
+
+    try {
+      const response = await fetch('/api/diagnose', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...payload,
+          carBrandModel: normalizedCar,
+          obdCode: normalizedCode,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || 'Unable to analyze OBD-II code right now.');
+      }
+
+      const report = data as DiagnosticReport;
+      setActiveReport(report);
+
+      if (report.isKnownCode !== false) {
+        setHistory((prev) => {
+          const filtered = prev.filter(
+            (item) =>
+              !(
+                item.obdCode === report.obdCode &&
+                item.carBrandModel.toLowerCase() === report.carBrandModel.toLowerCase() &&
+                item.fuelType === report.fuelType &&
+                item.language === report.language
+              )
+          );
+          return [report, ...filtered].slice(0, MAX_HISTORY_ITEMS);
+        });
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Network error while connecting to diagnostic server.';
+      setErrorMessage(msg);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSelectHistory = (report: DiagnosticReport) => {
+    setErrorMessage(null);
+    setActiveReport(report);
+    setFormData({
+      carBrandModel: report.carBrandModel,
+      fuelType: report.fuelType,
+      obdCode: report.obdCode,
+      symptoms: report.symptoms || '',
+      language: report.language,
+    });
+    resultsAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleClearHistory = () => {
+    setHistory([]);
+    try {
+      localStorage.removeItem(HISTORY_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handlePickCommonCode = (code: string) => {
+    setFormData((prev) => ({ ...prev, obdCode: code }));
+    setErrorMessage(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleResetForm = () => {
+    setFormData(INITIAL_FORM_DATA);
+    setActiveReport(null);
+    setErrorMessage(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+      <Header onResetForm={handleResetForm} />
+
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
+        <DiagnosticForm
+          formData={formData}
+          isLoading={isLoading}
+          errorMessage={errorMessage}
+          onChange={setFormData}
+          onSubmit={handleDiagnose}
+        />
+
+        <div
+          ref={resultsAnchorRef}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+        >
+          <div className="lg:col-span-8">
+            {isLoading ? (
+              <ScannerLoader
+                carBrandModel={formData.carBrandModel || 'Vehicle'}
+                obdCode={formData.obdCode.toUpperCase()}
+              />
+            ) : activeReport ? (
+              <DiagnosticReportCard report={activeReport} />
+            ) : (
+              <EmptyDiagnosticState />
+            )}
+          </div>
+
+          <div className="lg:col-span-4 space-y-6">
+            <RecentHistory
+              history={history}
+              activeReportId={activeReport?.id}
+              onSelect={handleSelectHistory}
+              onClear={handleClearHistory}
+            />
+            <CommonCodesCard onPickCode={handlePickCommonCode} />
+          </div>
+        </div>
+      </main>
+
+      <footer className="border-t border-slate-200 bg-white mt-auto">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left">
+          <span className="text-xs font-semibold text-slate-700">CarCode AI</span>
+          <p className="text-xs text-slate-500">
+            AI-generated guidance for informational purposes. Always verify with a certified automotive scanner and mechanic.
+          </p>
+        </div>
+      </footer>
+    </div>
+  );
+}
