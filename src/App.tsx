@@ -6,6 +6,9 @@ import { DiagnosticReportCard } from './components/DiagnosticReportCard';
 import { RecentHistory } from './components/RecentHistory';
 import { CommonCodesCard } from './components/CommonCodesCard';
 import { EmptyDiagnosticState } from './components/EmptyDiagnosticState';
+import { PopularCodesSection } from './components/PopularCodesSection';
+import { POPULAR_INDIAN_OBD_CODES, type PopularIndianCode } from './data/presets';
+import { syncCodeQueryParam, updateSeoForCode } from './utils/seo';
 import type { DiagnosticReport, DiagnosticRequest } from './types/diagnostic';
 
 const HISTORY_STORAGE_KEY = 'carcode_ai_history_v1';
@@ -48,6 +51,7 @@ export default function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const resultsAnchorRef = useRef<HTMLDivElement>(null);
+  const initialUrlScanDone = useRef(false);
 
   useEffect(() => {
     try {
@@ -75,6 +79,12 @@ export default function App() {
       );
       return;
     }
+
+    const matchedPopular = POPULAR_INDIAN_OBD_CODES.find(
+      (item) => item.code === normalizedCode
+    );
+    syncCodeQueryParam(normalizedCode);
+    updateSeoForCode(normalizedCode, matchedPopular?.title, normalizedCar);
 
     setErrorMessage(null);
     setIsLoading(true);
@@ -104,6 +114,12 @@ export default function App() {
       setActiveReport(report);
 
       if (report.isKnownCode !== false) {
+        const cleanTitle = report.officialCodeTitle.replace(
+          /^[PCBU][0-9A-F]{4}\s*[-—:]?\s*/i,
+          ''
+        );
+        updateSeoForCode(report.obdCode, cleanTitle, report.carBrandModel);
+
         setHistory((prev) => {
           const filtered = prev.filter(
             (item) =>
@@ -128,6 +144,31 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    if (initialUrlScanDone.current) return;
+    initialUrlScanDone.current = true;
+
+    const params = new URLSearchParams(window.location.search);
+    const codeParam = (params.get('code') || '').trim().toUpperCase();
+    if (!codeParam || !OBD_CODE_REGEX.test(codeParam)) {
+      return;
+    }
+
+    const matched = POPULAR_INDIAN_OBD_CODES.find((item) => item.code === codeParam);
+    const urlRequest: DiagnosticRequest = {
+      carBrandModel: matched?.defaultCar || 'Maruti Suzuki / Indian Car',
+      fuelType: matched?.defaultFuel || 'Petrol',
+      obdCode: codeParam,
+      symptoms: '',
+      language: 'Hinglish (Hindi + English)',
+    };
+
+    setFormData(urlRequest);
+    updateSeoForCode(codeParam, matched?.title, urlRequest.carBrandModel);
+    void handleDiagnose(urlRequest);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleSelectHistory = (report: DiagnosticReport) => {
     setErrorMessage(null);
     setActiveReport(report);
@@ -138,6 +179,12 @@ export default function App() {
       symptoms: report.symptoms || '',
       language: report.language,
     });
+    syncCodeQueryParam(report.obdCode);
+    const cleanTitle = report.officialCodeTitle.replace(
+      /^[PCBU][0-9A-F]{4}\s*[-—:]?\s*/i,
+      ''
+    );
+    updateSeoForCode(report.obdCode, cleanTitle, report.carBrandModel);
     resultsAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
@@ -156,10 +203,28 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleSelectPopularCode = (item: PopularIndianCode) => {
+    const useExistingCar = formData.carBrandModel.trim().length > 0;
+    const nextRequest: DiagnosticRequest = {
+      carBrandModel: useExistingCar ? formData.carBrandModel.trim() : item.defaultCar,
+      fuelType: useExistingCar ? formData.fuelType : item.defaultFuel,
+      obdCode: item.code,
+      symptoms: useExistingCar ? formData.symptoms : '',
+      language: formData.language,
+    };
+
+    setFormData(nextRequest);
+    syncCodeQueryParam(item.code);
+    updateSeoForCode(item.code, item.title, nextRequest.carBrandModel);
+    void handleDiagnose(nextRequest);
+  };
+
   const handleResetForm = () => {
     setFormData(INITIAL_FORM_DATA);
     setActiveReport(null);
     setErrorMessage(null);
+    syncCodeQueryParam(undefined);
+    updateSeoForCode(undefined);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -203,6 +268,11 @@ export default function App() {
             <CommonCodesCard onPickCode={handlePickCommonCode} />
           </div>
         </div>
+
+        <PopularCodesSection
+          activeCode={activeReport?.obdCode || formData.obdCode}
+          onSelectCode={handleSelectPopularCode}
+        />
       </main>
 
       <footer className="border-t border-slate-200 bg-white mt-auto">

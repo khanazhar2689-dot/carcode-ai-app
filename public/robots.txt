@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://carcode-ai-app.vercel.app/sitemap.xml
