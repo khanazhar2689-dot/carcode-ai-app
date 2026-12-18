@@ -9,7 +9,11 @@ import { EmptyDiagnosticState } from './components/EmptyDiagnosticState';
 import { PopularCodesSection } from './components/PopularCodesSection';
 import { POPULAR_INDIAN_OBD_CODES, type PopularIndianCode } from './data/presets';
 import { syncCodeQueryParam, updateSeoForCode } from './utils/seo';
-import type { DiagnosticReport, DiagnosticRequest } from './types/diagnostic';
+import type {
+  DiagnosticImagePayload,
+  DiagnosticReport,
+  DiagnosticRequest,
+} from './types/diagnostic';
 
 const HISTORY_STORAGE_KEY = 'carcode_ai_history_v1';
 const MAX_HISTORY_ITEMS = 5;
@@ -33,9 +37,9 @@ function loadSavedHistory(): DiagnosticReport[] {
     return parsed
       .filter(
         (item): item is DiagnosticReport =>
-          Boolean(item?.obdCode) &&
-          OBD_CODE_REGEX.test(item.obdCode) &&
-          item.isKnownCode !== false
+          item?.isKnownCode !== false &&
+          (Boolean(item?.obdCode && OBD_CODE_REGEX.test(item.obdCode)) ||
+            Boolean(item?.detectedSymbol))
       )
       .slice(0, MAX_HISTORY_ITEMS);
   } catch {
@@ -48,7 +52,10 @@ export default function App() {
   const [activeReport, setActiveReport] = useState<DiagnosticReport | null>(null);
   const [history, setHistory] = useState<DiagnosticReport[]>(() => loadSavedHistory());
   const [isLoading, setIsLoading] = useState(false);
+  const [isPhotoScanning, setIsPhotoScanning] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [photoSizeKb, setPhotoSizeKb] = useState<number | null>(null);
 
   const resultsAnchorRef = useRef<HTMLDivElement>(null);
   const initialUrlScanDone = useRef(false);
@@ -61,32 +68,55 @@ export default function App() {
     }
   }, [history]);
 
+  const handlePhotoSelected = (
+    previewUrl: string | null,
+    sizeKb: number | null,
+    payload?: DiagnosticImagePayload
+  ) => {
+    setPhotoPreviewUrl(previewUrl);
+    setPhotoSizeKb(sizeKb);
+    if (!payload) {
+      setIsPhotoScanning(false);
+    }
+  };
+
   const handleDiagnose = async (overrideRequest?: DiagnosticRequest) => {
     const payload = overrideRequest ?? formData;
     const normalizedCode = payload.obdCode.trim().toUpperCase();
     const normalizedCar = payload.carBrandModel.trim();
+    const hasImage = Boolean(payload.image && payload.image.data);
 
     // Always clear any previously displayed report on a new submit / validation error
     setActiveReport(null);
 
-    if (!normalizedCar) {
-      setErrorMessage('Please enter your Car Brand & Model before diagnosing.');
-      return;
-    }
-    if (!OBD_CODE_REGEX.test(normalizedCode)) {
+    if (!hasImage) {
+      if (!normalizedCar) {
+        setErrorMessage('Please enter your Car Brand & Model before diagnosing.');
+        return;
+      }
+      if (!OBD_CODE_REGEX.test(normalizedCode)) {
+        setErrorMessage(
+          'Invalid OBD-II Code! Please enter a valid 5-character code starting with P, C, B, or U (e.g., P0300, P0135).'
+        );
+        return;
+      }
+    } else if (normalizedCode && !OBD_CODE_REGEX.test(normalizedCode)) {
       setErrorMessage(
         'Invalid OBD-II Code! Please enter a valid 5-character code starting with P, C, B, or U (e.g., P0300, P0135).'
       );
       return;
     }
 
-    const matchedPopular = POPULAR_INDIAN_OBD_CODES.find(
-      (item) => item.code === normalizedCode
-    );
-    syncCodeQueryParam(normalizedCode);
-    updateSeoForCode(normalizedCode, matchedPopular?.title, normalizedCar);
+    if (normalizedCode && OBD_CODE_REGEX.test(normalizedCode)) {
+      const matchedPopular = POPULAR_INDIAN_OBD_CODES.find(
+        (item) => item.code === normalizedCode
+      );
+      syncCodeQueryParam(normalizedCode);
+      updateSeoForCode(normalizedCode, matchedPopular?.title, normalizedCar);
+    }
 
     setErrorMessage(null);
+    setIsPhotoScanning(hasImage);
     setIsLoading(true);
 
     // Smoothly scroll results area into view on mobile/smaller viewports
@@ -113,18 +143,34 @@ export default function App() {
       const report = data as DiagnosticReport;
       setActiveReport(report);
 
+      // Auto-fill detected code or warning symbol back into the UI when coming from Photo Scan
+      if (report.scanSource === 'photo' && report.isKnownCode !== false) {
+        setFormData((prev) => ({
+          ...prev,
+          obdCode: report.obdCode || prev.obdCode,
+          symptoms:
+            !report.obdCode && report.detectedSymbol && !prev.symptoms
+              ? report.detectedSymbol
+              : prev.symptoms,
+        }));
+      }
+
       if (report.isKnownCode !== false) {
-        const cleanTitle = report.officialCodeTitle.replace(
-          /^[PCBU][0-9A-F]{4}\s*[-—:]?\s*/i,
-          ''
-        );
-        updateSeoForCode(report.obdCode, cleanTitle, report.carBrandModel);
+        if (report.obdCode && OBD_CODE_REGEX.test(report.obdCode)) {
+          syncCodeQueryParam(report.obdCode);
+          const cleanTitle = report.officialCodeTitle.replace(
+            /^[PCBU][0-9A-F]{4}\s*[-—:]?\s*/i,
+            ''
+          );
+          updateSeoForCode(report.obdCode, cleanTitle, report.carBrandModel);
+        }
 
         setHistory((prev) => {
           const filtered = prev.filter(
             (item) =>
               !(
                 item.obdCode === report.obdCode &&
+                item.detectedSymbol === report.detectedSymbol &&
                 item.carBrandModel.toLowerCase() === report.carBrandModel.toLowerCase() &&
                 item.fuelType === report.fuelType &&
                 item.language === report.language
@@ -141,6 +187,7 @@ export default function App() {
       setErrorMessage(msg);
     } finally {
       setIsLoading(false);
+      setIsPhotoScanning(false);
     }
   };
 
@@ -171,20 +218,24 @@ export default function App() {
 
   const handleSelectHistory = (report: DiagnosticReport) => {
     setErrorMessage(null);
+    setPhotoPreviewUrl(null);
+    setPhotoSizeKb(null);
     setActiveReport(report);
     setFormData({
       carBrandModel: report.carBrandModel,
       fuelType: report.fuelType,
       obdCode: report.obdCode,
-      symptoms: report.symptoms || '',
+      symptoms: report.symptoms || report.detectedSymbol || '',
       language: report.language,
     });
-    syncCodeQueryParam(report.obdCode);
-    const cleanTitle = report.officialCodeTitle.replace(
-      /^[PCBU][0-9A-F]{4}\s*[-—:]?\s*/i,
-      ''
-    );
-    updateSeoForCode(report.obdCode, cleanTitle, report.carBrandModel);
+    if (report.obdCode && OBD_CODE_REGEX.test(report.obdCode)) {
+      syncCodeQueryParam(report.obdCode);
+      const cleanTitle = report.officialCodeTitle.replace(
+        /^[PCBU][0-9A-F]{4}\s*[-—:]?\s*/i,
+        ''
+      );
+      updateSeoForCode(report.obdCode, cleanTitle, report.carBrandModel);
+    }
     resultsAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
@@ -198,7 +249,9 @@ export default function App() {
   };
 
   const handlePickCommonCode = (code: string) => {
-    setFormData((prev) => ({ ...prev, obdCode: code }));
+    setFormData((prev) => ({ ...prev, obdCode: code, image: undefined }));
+    setPhotoPreviewUrl(null);
+    setPhotoSizeKb(null);
     setErrorMessage(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -211,8 +264,11 @@ export default function App() {
       obdCode: item.code,
       symptoms: useExistingCar ? formData.symptoms : '',
       language: formData.language,
+      image: undefined,
     };
 
+    setPhotoPreviewUrl(null);
+    setPhotoSizeKb(null);
     setFormData(nextRequest);
     syncCodeQueryParam(item.code);
     updateSeoForCode(item.code, item.title, nextRequest.carBrandModel);
@@ -223,6 +279,9 @@ export default function App() {
     setFormData(INITIAL_FORM_DATA);
     setActiveReport(null);
     setErrorMessage(null);
+    setPhotoPreviewUrl(null);
+    setPhotoSizeKb(null);
+    setIsPhotoScanning(false);
     syncCodeQueryParam(undefined);
     updateSeoForCode(undefined);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -237,7 +296,10 @@ export default function App() {
           formData={formData}
           isLoading={isLoading}
           errorMessage={errorMessage}
+          photoPreviewUrl={photoPreviewUrl}
+          photoSizeKb={photoSizeKb}
           onChange={setFormData}
+          onPhotoSelected={handlePhotoSelected}
           onSubmit={handleDiagnose}
         />
 
@@ -248,8 +310,9 @@ export default function App() {
           <div className="lg:col-span-8">
             {isLoading ? (
               <ScannerLoader
-                carBrandModel={formData.carBrandModel || 'Vehicle'}
+                carBrandModel={formData.carBrandModel || 'Indian Vehicle'}
                 obdCode={formData.obdCode.toUpperCase()}
+                isPhotoScan={isPhotoScanning}
               />
             ) : activeReport ? (
               <DiagnosticReportCard report={activeReport} />

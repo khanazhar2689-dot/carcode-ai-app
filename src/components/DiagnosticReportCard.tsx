@@ -104,15 +104,21 @@ export function DiagnosticReportCard({ report }: DiagnosticReportCardProps) {
           <span className="font-semibold text-slate-700">{report.carBrandModel}</span>
           <span aria-hidden="true">·</span>
           <span>{report.fuelType}</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono font-bold text-red-700">{report.obdCode}</span>
+          {report.obdCode && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono font-bold text-red-700">{report.obdCode}</span>
+            </>
+          )}
         </div>
 
         <div className="flex items-start gap-3 p-4 bg-red-50 border border-red-200 rounded-xl text-red-900">
           <ShieldAlert className="w-5 h-5 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
           <div className="space-y-1">
             <h2 className="text-base sm:text-lg font-bold text-red-950">
-              Unrecognized OBD-II Code ({report.obdCode})
+              {report.obdCode
+                ? `Unrecognized OBD-II Code (${report.obdCode})`
+                : 'Unreadable Dashboard / Scanner Image'}
             </h2>
             <p className="text-sm text-red-800 leading-relaxed font-medium">
               {report.simpleMeaning ||
@@ -122,7 +128,7 @@ export function DiagnosticReportCard({ report }: DiagnosticReportCardProps) {
         </div>
 
         <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-          Tip: Confirm whether the first character is <span className="font-mono font-semibold">P</span> (Powertrain), <span className="font-mono font-semibold">C</span> (Chassis), <span className="font-mono font-semibold">B</span> (Body), or <span className="font-mono font-semibold">U</span> (Network), and check if any digit like <span className="font-mono font-semibold">0</span> vs <span className="font-mono font-semibold">O</span> or <span className="font-mono font-semibold">8</span> vs <span className="font-mono font-semibold">B</span> was misread on the scanner screen.
+          Tip: Confirm whether the first character is <span className="font-mono font-semibold">P</span> (Powertrain), <span className="font-mono font-semibold">C</span> (Chassis), <span className="font-mono font-semibold">B</span> (Body), or <span className="font-mono font-semibold">U</span> (Network), or upload a brighter, well-focused close-up photo of the warning light.
         </p>
       </article>
     );

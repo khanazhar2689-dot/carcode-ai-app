@@ -77,11 +77,13 @@ export function RecentHistory({
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-sm font-bold text-blue-700 tabular-nums">
-                        {item.obdCode}
+                      <span className="font-mono text-sm font-bold text-blue-700 tabular-nums shrink-0">
+                        {item.obdCode || 'PHOTO'}
                       </span>
                       <span className="text-sm font-semibold text-slate-900 truncate">
-                        {item.carBrandModel}
+                        {item.detectedSymbol
+                          ? `${item.detectedSymbol} · ${item.carBrandModel}`
+                          : item.carBrandModel}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 text-xs text-slate-500">

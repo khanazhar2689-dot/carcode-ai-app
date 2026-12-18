@@ -4,12 +4,18 @@ export type LanguageOption = 'Hinglish (Hindi + English)' | 'English' | 'Hindi';
 
 export type SeverityLevel = 'LOW' | 'MEDIUM' | 'HIGH';
 
+export interface DiagnosticImagePayload {
+  data: string;
+  mimeType: string;
+}
+
 export interface DiagnosticRequest {
   carBrandModel: string;
   fuelType: FuelType;
   obdCode: string;
   symptoms?: string;
   language: LanguageOption;
+  image?: DiagnosticImagePayload;
 }
 
 export interface ProbableCause {
@@ -30,6 +36,8 @@ export interface DiagnosticReport {
   carBrandModel: string;
   fuelType: FuelType;
   obdCode: string;
+  detectedSymbol?: string;
+  scanSource?: 'text' | 'photo' | 'voice';
   symptoms?: string;
   language: LanguageOption;
   isKnownCode: boolean;
